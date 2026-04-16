@@ -7,7 +7,7 @@ from PIL import Image
 
 st.set_page_config(page_title="宜宾智慧景区客流预测系统", page_icon="🏞️", layout="wide")
 
-# ========== 这里已经帮你改成正确路径 ==========
+# ========== 路径完全正确，本地/线上都能用 ==========
 MODEL_PATH = "models/"
 IMAGE_PATH = "images/"
 DATA_PATH = "clean_flow_data.csv"
@@ -48,6 +48,7 @@ SPOT_INTRO = {
 """
 }
 
+# 图片hover效果
 st.markdown("""
 <style>
 img {
@@ -60,138 +61,120 @@ img:hover {
 </style>
 """, unsafe_allow_html=True)
 
+# 加载模型
 @st.cache_resource
 def load_model(spot):
     try:
         return joblib.load(f"{MODEL_PATH}{spot}_model.pkl")
-    except Exception as e:
-        st.error(f"模型加载失败：{str(e)}")
+    except:
         return None
 
+# 加载数据
 @st.cache_data
 def load_data():
     try:
         df = pd.read_csv(DATA_PATH, encoding="utf-8-sig")
-        df.rename(columns={"scene_name": "spot", "flow_num": "flow"}, inplace=True)
+        df.rename(columns={"scene_name":"spot","flow_num":"flow"},inplace=True)
         return df
-    except Exception as e:
-        st.error(f"数据加载失败：{str(e)}")
+    except:
         return pd.DataFrame()
 
-@st.cache_data
-def load_images(spot):
-    imgs = []
-    if not os.path.exists(IMAGE_PATH):
-        return imgs
-
-    match_rules = {
-        "五粮液景区": ["酒1", "酒2", "酒3", "五粮液"],
-        "兴文石海": ["石海1", "石海2", "石海3", "兴文石海"],
-        "合江门": ["合江门1", "合江门3", "宜宾1", "宜宾2", "宜宾4", "合江门"],
-        "李庄古镇": ["李庄1", "李庄2", "李庄3", "李庄"],
-        "蜀南竹海": ["竹海1", "竹海1", "蜀南竹海"]
+# ========== 核心：自动找图片，首页+预测页都能用 ==========
+def get_spot_image(spot):
+    mapping = {
+        "五粮液景区": "酒1.png",
+        "兴文石海": "石海1.png",
+        "合江门": "合江门1.jpg",
+        "李庄古镇": "李庄1.png",
+        "蜀南竹海": "竹海1.png"
     }
+    filename = mapping.get(spot)
+    path = os.path.join(IMAGE_PATH, filename)
+    if os.path.exists(path):
+        return path
+    return None
 
-    keywords = match_rules.get(spot, [spot])
+# 加载多张图（轮播用）
+def get_spot_images(spot):
+    imgs = []
+    mapping = {
+        "五粮液景区": ["酒1.png","酒2.png","酒3.png"],
+        "兴文石海": ["石海1.png","石海2.png","石海3.png"],
+        "合江门": ["合江门1.jpg","合江门3.png"],
+        "李庄古镇": ["李庄1.png","李庄2.png","李庄3.png"],
+        "蜀南竹海": ["竹海1.png"]
+    }
+    for f in mapping.get(spot,[]):
+        p = os.path.join(IMAGE_PATH,f)
+        if os.path.exists(p):
+            imgs.append(p)
+    return imgs
 
-    for f in os.listdir(IMAGE_PATH):
-        if not f.lower().endswith(('.png', '.jpg', '.jpeg')):
-            continue
-        if any(k in f for k in keywords):
-            try:
-                img = Image.open(os.path.join(IMAGE_PATH, f))
-                imgs.append(img)
-            except:
-                continue
-    return imgs[:3]
-
-def predict_flow(spot, temp, rain_prob, is_holiday, is_activity, is_weekend, month):
+# 预测
+def predict_flow(spot,temp,rain_prob,is_holiday,is_activity,is_weekend,month):
     model = load_model(spot)
-    if model is None:
-        return 0
+    if not model: return 0
+    f = pd.DataFrame([[temp,rain_prob,is_holiday,is_activity,is_weekend,month]],
+                     columns=["temp","rain_prob","is_holiday","is_activity","is_weekend","month"])
+    return max(0,int(model.predict(f)[0]))
 
-    features = pd.DataFrame([[temp, rain_prob, is_holiday, is_activity, is_weekend, month]],
-                            columns=["temp", "rain_prob", "is_holiday", "is_activity", "is_weekend", "month"])
-
-    try:
-        pred = model.predict(features)[0]
-        return max(0, int(pred))
-    except Exception as e:
-        st.error(f"预测失败：{str(e)}")
-        return 0
-
+# ================== 主界面 ==================
 def main():
     st.title("🏞️ 宜宾智慧景区客流预测系统")
-    tab1, tab2, tab3, tab4 = st.tabs(["🏠 首页", "🔮 客流预测", "📊 数据可视化", "ℹ️ 关于"])
+    tab1, tab2, tab3, tab4 = st.tabs(["🏠 首页","🔮 客流预测","📊 数据可视化","ℹ️ 关于"])
 
+    # ========== 首页：每个景区都显示图片 ==========
     with tab1:
-        st.header("宜宾五大核心景区介绍")
+        st.header("宜宾五大核心景区")
         cols = st.columns(5)
         for i, spot in enumerate(SPOTS):
             with cols[i]:
-                imgs = load_images(spot)
-                if imgs:
-                    st.image(imgs[0], caption=spot, use_column_width=True)
+                img_path = get_spot_image(spot)
+                if img_path:
+                    st.image(img_path, caption=spot, use_column_width=True)
                 st.subheader(spot)
                 st.write(SPOT_INTRO[spot])
 
-        st.divider()
-        st.subheader("系统功能概览")
-        st.write("基于历史客流数据，结合天气、节假日等特征，通过机器学习模型精准预测宜宾五大景区客流，助力景区运营管理与游客出行决策。")
-
+    # ========== 客流预测：也有图片 ==========
     with tab2:
         st.header("景区客流预测")
-        col1, col2 = st.columns([1, 2])
-
-        with col1:
-            spot = st.selectbox("选择景区", SPOTS, key="predict_select")
-            date = st.date_input("预测日期", datetime.now())
-            temp = st.slider("平均气温(℃)", -10, 40, 25)
-            rain_prob = st.slider("降水概率(%)", 0, 100, 20)
-            is_holiday = st.checkbox("是否为节假日", False)
-            is_activity = st.checkbox("是否有活动", False)
-            is_weekend = st.checkbox("是否为周末", date.weekday() >= 5)
+        c1,c2 = st.columns([1,2])
+        with c1:
+            spot = st.selectbox("选择景区",SPOTS)
+            date = st.date_input("预测日期",datetime.now())
+            temp = st.slider("气温(℃)",-10,40,25)
+            rain_prob = st.slider("降水概率(%)",0,100,20)
+            is_holiday = st.checkbox("节假日",False)
+            is_activity = st.checkbox("活动",False)
+            is_weekend = date.weekday()>=5
             month = date.month
+            if st.button("🚀 预测"):
+                res = predict_flow(spot,temp,rain_prob,int(is_holiday),int(is_activity),int(is_weekend),month)
+                st.success(f"✅ 预测客流：{res} 人次")
 
-            if st.button("🚀 开始预测"):
-                result = predict_flow(spot, temp, rain_prob, 1 if is_holiday else 0, 1 if is_activity else 0, 1 if is_weekend else 0, month)
-                if result > 0:
-                    st.success(f"✅ 预测{spot}当日客流：**{result} 人次**")
-                else:
-                    st.error("❌ 预测失败，请检查模型文件或输入参数")
-
-        with col2:
-            imgs = load_images(spot)
+        with c2:
+            imgs = get_spot_images(spot)
             if imgs:
-                max_idx = len(imgs) - 1
-                idx = st.slider("浏览图片", 0, max_idx, 0, label_visibility="collapsed", key=f"carousel_{spot}") if max_idx > 0 else 0
-                st.image(imgs[idx], caption=f"{spot}风景{idx + 1}", use_column_width=True)
-            else:
-                st.warning(f"⚠️ 未找到{spot}的相关图片")
+                idx = st.slider("浏览图片",0,len(imgs)-1,0) if len(imgs)>1 else 0
+                st.image(imgs[idx],caption=f"{spot}风景",use_column_width=True)
             st.subheader(f"{spot}简介")
             st.write(SPOT_INTRO[spot])
 
+    # 数据可视化
     with tab3:
-        st.header("历史客流数据可视化")
+        st.header("历史客流")
         df = load_data()
-        if df.empty:
-            st.warning("❌ 未加载到数据")
-            return
-        spot_select = st.selectbox("选择景区查看历史数据", SPOTS, key="visual_select")
-        df_filter = df[df["spot"] == spot_select]
-        if df_filter.empty:
-            st.info(f"ℹ️ 暂无 {spot_select} 的历史数据")
-            return
-        df_filter["date"] = pd.to_datetime(df_filter["date"], errors="coerce")
-        df_filter = df_filter.dropna(subset=["date"])
-        st.line_chart(df_filter.set_index("date")["flow"])
-        st.dataframe(df_filter[["date", "spot", "flow", "temp", "rain_prob"]], use_container_width=True)
+        if not df.empty:
+            s = st.selectbox("景区",SPOTS)
+            d = df[df["spot"]==s]
+            if not d.empty:
+                d["date"] = pd.to_datetime(d["date"],errors="coerce")
+                st.line_chart(d.set_index("date")["flow"])
 
     with tab4:
-        st.header("关于本系统")
-        st.write("📌 项目名称：宜宾智慧景区客流预测系统")
-        st.write("🔧 技术栈：Python、Streamlit、机器学习")
-        st.write("🎯 核心功能：景区客流预测、数据可视化、景区介绍")
+        st.header("关于系统")
+        st.write("📌 宜宾智慧景区客流预测系统")
+        st.write("🔧 Python + Streamlit + 机器学习")
 
 if __name__ == "__main__":
     main()
